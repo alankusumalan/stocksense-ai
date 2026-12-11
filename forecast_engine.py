@@ -1,4 +1,4 @@
-"""StockSense AI v0.1: validated daily sales + leak-aware forecasting.
+"""StockSense AI v0.2: validated daily sales + rolling-origin forecasting.
 
 The app does not send user data to an external API. It fits local models.
 """
@@ -16,6 +16,8 @@ from sklearn.metrics import mean_absolute_error
 REQUIRED_COLUMNS = ("date", "product", "units_sold")
 MIN_DAYS = 120
 HOLDOUT_DAYS = 28
+MAX_BACKTEST_FOLDS = 3
+MIN_INITIAL_TRAIN = 90
 MIN_HISTORY = 28
 FEATURE_COLUMNS = (
     "lag_1", "lag_7", "lag_14", "mean_7", "mean_14",
@@ -152,13 +154,15 @@ def reorder_quantity(forecast_units: float, current_stock: int, safety_buffer: i
 
 
 def evaluate_and_forecast(product_data: pd.DataFrame, horizon: int = 7) -> dict:
-    """28-day chronological recursive backtest, then refit and forecast future.
+    """Rolling-origin backtests followed by a future forecast.
 
-    The first model trains ONLY before the 28-day holdout. Holdout forecasts
-    do not use actual sales from within the holdout as prediction features.
+    Each of up to three disjoint 28-day test blocks is predicted recursively.
+    Only rows before each block can be used for model training or as lags.
+    Shorter series (>= 120 days) use as many folds as data supports.
     """
     if not (1 <= horizon <= 30):
         raise ValueError("Pilih horizon 1 hingga 30 hari.")
+
     ordered = product_data.sort_values("date").reset_index(drop=True)
     if len(ordered) < MIN_DAYS:
         raise ValueError(f"Minimal {MIN_DAYS} hari data diperlukan.")
@@ -166,30 +170,63 @@ def evaluate_and_forecast(product_data: pd.DataFrame, horizon: int = 7) -> dict:
         raise ValueError("Tanggal produk tidak boleh ganda.")
     if len(pd.date_range(ordered["date"].min(), ordered["date"].max())) != len(ordered):
         raise ValueError("Data memiliki tanggal yang hilang.")
+    if not np.isfinite(ordered["units_sold"].to_numpy(dtype=float)).all():
+        raise ValueError("Penjualan harus berupa angka valid.")
 
-    train = ordered.iloc[:-HOLDOUT_DAYS]
-    holdout = ordered.iloc[-HOLDOUT_DAYS:]
-    evaluation_model = train_model(train)
-    backtest = recursive_forecast(
-        evaluation_model,
-        train["units_sold"].tolist(),
-        train["date"].iloc[-1],
-        HOLDOUT_DAYS,
+    folds_count = min(
+        MAX_BACKTEST_FOLDS,
+        (len(ordered) - MIN_INITIAL_TRAIN) // HOLDOUT_DAYS,
     )
-    actual = holdout["units_sold"].to_numpy(dtype=float)
-    predicted = backtest["predicted_units"].to_numpy()
-    baseline_value = float(train["units_sold"].tail(7).mean())
-    baseline = np.full(HOLDOUT_DAYS, baseline_value)
+    if folds_count < 1:
+        raise ValueError("Data tidak cukup untuk rolling backtesting.")
 
-    validation = pd.DataFrame({
-        "date": holdout["date"].to_numpy(),
-        "actual": actual,
-        "model_prediction": predicted,
-        "baseline_prediction": baseline,
-    })
+    validation_parts = []
+    fold_summaries = []
+    for fold_idx in range(folds_count):
+        test_start_index = len(ordered) - (folds_count - fold_idx) * HOLDOUT_DAYS
+        test_end_index = test_start_index + HOLDOUT_DAYS
+        train = ordered.iloc[:test_start_index]
+        test = ordered.iloc[test_start_index:test_end_index]
 
+        model = train_model(train)
+        result = recursive_forecast(
+            model,
+            train["units_sold"].tolist(),
+            train["date"].iloc[-1],
+            HOLDOUT_DAYS,
+        )
+        actual = test["units_sold"].to_numpy(dtype=float)
+        predicted = result["predicted_units"].to_numpy(dtype=float)
+        baseline = np.full(HOLDOUT_DAYS, float(train["units_sold"].tail(7).mean()))
+        weekly = np.resize(train["units_sold"].tail(7).to_numpy(dtype=float), HOLDOUT_DAYS)
+
+        validation_parts.append(pd.DataFrame({
+            "fold": fold_idx + 1,
+            "date": test["date"].to_numpy(),
+            "actual": actual,
+            "model_prediction": predicted,
+            "baseline_prediction": baseline,
+            "weekly_prediction": weekly,
+        }))
+        fold_summaries.append({
+            "fold": fold_idx + 1,
+            "train_until": train["date"].iloc[-1],
+            "test_start": test["date"].iloc[0],
+            "test_end": test["date"].iloc[-1],
+            "mae_random_forest": float(mean_absolute_error(actual, predicted)),
+            "mae_avg7": float(mean_absolute_error(actual, baseline)),
+            "mae_weekly": float(mean_absolute_error(actual, weekly)),
+        })
+
+    validation = pd.concat(validation_parts, ignore_index=True)
+    folds = pd.DataFrame(fold_summaries)
+    actual = validation["actual"].to_numpy(dtype=float)
+    predicted = validation["model_prediction"].to_numpy(dtype=float)
+    errors = np.abs(actual - predicted)
     total_actual = actual.sum()
-    wape = float(np.abs(actual - predicted).sum() / total_actual * 100) if total_actual > 0 else None
+    wape = float(errors.sum() / total_actual * 100) if total_actual > 0 else None
+
+    # Retrain using the entire observed history only for the future forecast.
     full_model = train_model(ordered)
     future = recursive_forecast(
         full_model,
@@ -197,13 +234,28 @@ def evaluate_and_forecast(product_data: pd.DataFrame, horizon: int = 7) -> dict:
         ordered["date"].iloc[-1],
         horizon,
     )
+    importance = pd.DataFrame({
+        "feature": FEATURE_COLUMNS,
+        "importance": full_model.feature_importances_.astype(float),
+    }).sort_values("importance", ascending=False).reset_index(drop=True)
+
+    metrics = {
+        "Random Forest": float(mean_absolute_error(actual, predicted)),
+        "Rata-rata 7 hari": float(mean_absolute_error(actual, validation["baseline_prediction"])),
+        "Pola minggu lalu": float(mean_absolute_error(actual, validation["weekly_prediction"])),
+    }
     return {
         "validation": validation,
+        "folds": folds,
+        "fold_count": folds_count,
         "future": future,
-        "model_mae": float(mean_absolute_error(actual, predicted)),
-        "baseline_mae": float(mean_absolute_error(actual, baseline)),
+        "model_mae": metrics["Random Forest"],
+        "baseline_mae": metrics["Rata-rata 7 hari"],
+        "weekly_mae": metrics["Pola minggu lalu"],
+        "best_method": min(metrics, key=metrics.get),
         "wape": wape,
+        "importance": importance,
         "total_forecast": float(future["predicted_units"].sum()),
         "history_end": ordered["date"].iloc[-1],
-        "train_end": train["date"].iloc[-1],
+        "train_end": folds["train_until"].iloc[-1],
     }
