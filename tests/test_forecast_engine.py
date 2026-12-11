@@ -65,14 +65,40 @@ class ValidationTests(unittest.TestCase):
     def test_pipeline_dates_and_nonnegative_predictions(self):
         product = self.valid.loc[self.valid["product"] == "Tas Daypack 20L"]
         result = evaluate_and_forecast(product, horizon=7)
-        self.assertEqual(len(result["validation"]), 28)
+        self.assertEqual(result["fold_count"], 3)
+        self.assertEqual(len(result["validation"]), 84)
         self.assertEqual(len(result["future"]), 7)
         self.assertTrue((result["future"]["predicted_units"] >= 0).all())
-        self.assertEqual(result["validation"]["date"].min(), product["date"].iloc[-28])
+        self.assertEqual(
+            result["validation"]["date"].min(), product["date"].iloc[-84]
+        )
         self.assertEqual(
             result["future"]["date"].min(),
             product["date"].iloc[-1] + pd.Timedelta(days=1),
         )
+
+    def test_small_dataset_uses_one_fold(self):
+        product = self.valid.loc[self.valid["product"] == "Tas Daypack 20L"].head(120)
+        result = evaluate_and_forecast(product, horizon=7)
+        self.assertEqual(result["fold_count"], 1)
+        self.assertEqual(len(result["validation"]), 28)
+
+    def test_fold_train_ends_before_test_start(self):
+        product = self.valid.loc[self.valid["product"] == "Jaket Hujan"]
+        folds = evaluate_and_forecast(product)["folds"]
+        self.assertTrue((folds["train_until"] < folds["test_start"]).all())
+        self.assertTrue((folds["test_start"] <= folds["test_end"]).all())
+
+    def test_last_fold_does_not_use_its_actual_sales_as_features(self):
+        product = self.valid.loc[self.valid["product"] == "Tas Daypack 20L"].copy()
+        original = evaluate_and_forecast(product, horizon=1)
+        modified = product.copy()
+        modified.loc[modified.index[-28:], "units_sold"] = 0
+        changed = evaluate_and_forecast(modified, horizon=1)
+        a = original["validation"].query("fold == 3")["model_prediction"].tolist()
+        b = changed["validation"].query("fold == 3")["model_prediction"].tolist()
+        for left, right in zip(a, b):
+            self.assertAlmostEqual(left, right, places=7)
 
 
 if __name__ == "__main__":
