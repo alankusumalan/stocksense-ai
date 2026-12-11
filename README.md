@@ -1,6 +1,7 @@
+[README.md](https://github.com/user-attachments/files/36229160/README.md)
 # 📦 StockSense AI — Demand Forecasting & Inventory Planning
 
-**StockSense AI v0.1** is a portfolio project demonstrating **real machine learning**, not a generic LLM chatbot. It trains a scikit-learn Random Forest regressor to predict daily unit sales and demonstrates simple restock planning.
+**StockSense AI v0.2** is a portfolio project demonstrating **real machine learning**, not a generic LLM chatbot. It trains a scikit-learn Random Forest regressor to predict daily unit sales and demonstrates simple restock planning.
 
 > **Demo only:** The included sales history is synthetic; any restock quantity is illustrative and not a production purchase-order recommendation.
 
@@ -10,8 +11,8 @@
 - Upload your own daily CSV data (`date,product,units_sold`).
 - Data-quality checks: nonnegative integer quantities, duplicates, missing days, at least 120 observations per product.
 - Lag and rolling-window feature engineering using **past data only**.
-- Random Forest regression and **chronological recursive backtest** over the last 28 observed days.
-- Baseline comparison using the trailing 7-day mean, with MAE and WAPE.
+- Random Forest regression and **rolling-origin recursive backtests** over up to three disjoint 28-day periods.
+- Compare Random Forest to 7-day mean and weekly seasonal naive baselines with MAE/WAPE.
 - Recursive forecasts for 1–30 days, visualization and CSV export.
 - Simple restock estimator based on forecast demand, manually entered stock and buffer.
 - No API key or paid service required.
@@ -68,13 +69,21 @@ date,product,units_sold
 
 Provide **at least 120 consecutive daily observations per product**, one row per calendar date and product. A zero means **verified zero sales**, not an unreported date. Avoid uploading sensitive internal company data to a public demo.
 
+## What's new in v0.2
+
+- Up to 3 rolling-origin folds (28 days each), with earlier-only training data.
+- Two meaningful baselines: average of recent 7 days and weekly seasonal naive.
+- Per-fold MAE table, combined backtest chart, and CSV export.
+- Feature importance for explaining model inputs (not causality).
+- With only 120 days of data, the app uses one fold, not three.
+
 ## Methodology and safeguards
 
 1. Sort by date and validate all rows.
 2. Build past-only predictors: lag-1, lag-7, lag-14, rolling means/stdev, weekday, month.
-3. Exclude the latest 28 days, then fit a regression model using only the earlier history.
-4. Forecast all 28 days **recursively** using predictions as lagged values; compare with actuals after forecasting. This avoids using holdout observations as inputs during the backtest.
-5. Compute MAE and WAPE, and compare MAE with a simple baseline.
+3. Use up to three 28-day non-overlapping test periods and train before each test block.
+4. Forecast each 28-day block **recursively** using predictions as lagged values; never feed the holdout actuals into that fold.
+5. Compute MAE and WAPE and compare Random Forest with both recent-average and weekly-pattern baselines.
 6. Refit on all historical sales and recursively forecast the next 1–30 days.
 7. Illustrative restock quantity = `max(0, ceil(sum(forecast) + buffer - current_stock))`.
 
@@ -83,7 +92,7 @@ Provide **at least 120 consecutive daily observations per product**, one row per
 ## Portfolio progression
 
 - **v0.1:** Validated CSV → feature engineering → ML backtest → forecast dashboard.
-- **v0.2:** Multiple backtesting folds, time-series diagnostics, model tuning.
+- **v0.2:** Rolling backtesting folds, comparative baselines and feature importance.
 - **v0.3:** Better reorder point logic including stockouts, lead time and service levels.
 - **v0.4:** Database-backed inventory history and dashboards.
 - **v0.5:** Model monitoring, GitHub Actions, deployment documentation.
