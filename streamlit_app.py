@@ -1,4 +1,4 @@
-"""StockSense AI v0.1 — Streamlit inventory demand forecasting demo."""
+"""StockSense AI v0.2 — rolling backtests and demand forecasting."""
 
 import hashlib
 from io import BytesIO
@@ -23,10 +23,10 @@ st.set_page_config(
 )
 
 st.title("📦 StockSense AI")
-st.caption("Demand Forecasting & Inventory Planning • Versi 0.1")
+st.caption("Demand Forecasting & Inventory Planning • Versi 0.2")
 st.write(
     "Prediksi penjualan harian menggunakan **Random Forest**, "
-    "uji akurasi pada 28 hari historis terakhir, dan simulasi restock."
+    "rolling backtest hingga 3 × 28 hari, dan simulasi restock."
 )
 st.info(
     "🧪 Ini proyek portofolio dengan **data penjualan fiktif**. "
@@ -153,37 +153,81 @@ st.download_button(
     mime="text/csv",
 )
 
-st.subheader("4. Evaluasi pada 28 hari historis terakhir")
-m1, m2, m3 = st.columns(3)
+st.subheader("4. Rolling Backtest — beberapa periode waktu")
+st.write(
+    f"Model dievaluasi pada **{result['fold_count']} periode × 28 hari** "
+    "secara berurutan. Setiap periode hanya menggunakan data yang lebih awal "
+    "untuk pelatihan dan prediksi."
+)
+m1, m2, m3, m4 = st.columns(4)
 m1.metric("MAE Random Forest", f"{result['model_mae']:.2f} unit/hari")
-m2.metric("MAE Baseline 7 hari", f"{result['baseline_mae']:.2f} unit/hari")
-m3.metric("WAPE Random Forest", "Tidak tersedia" if result["wape"] is None else f"{result['wape']:.1f}%")
+m2.metric("MAE Rata-rata 7 hari", f"{result['baseline_mae']:.2f} unit/hari")
+m3.metric("MAE Pola Minggu Lalu", f"{result['weekly_mae']:.2f} unit/hari")
+m4.metric("WAPE Random Forest", "Tidak tersedia" if result["wape"] is None else f"{result['wape']:.1f}%")
 
-if result["model_mae"] < result["baseline_mae"]:
-    st.success("Pada backtest ini, Random Forest mengungguli baseline sederhana.")
+if result["best_method"] == "Random Forest":
+    st.success("Random Forest memiliki MAE terkecil pada rolling backtest ini.")
 else:
-    st.warning("Pada backtest ini, baseline sama baiknya atau lebih akurat dari Random Forest. Jangan menganggap ML selalu lebih bagus.")
+    st.warning(
+        f"Metode terbaik dalam backtest ini: **{result['best_method']}**. "
+        "Model ML yang lebih kompleks tidak selalu lebih akurat."
+    )
 
+st.write("**Hasil tiap periode pengujian**")
+folds_display = result["folds"].copy()
+for col in ["train_until", "test_start", "test_end"]:
+    folds_display[col] = folds_display[col].dt.strftime("%Y-%m-%d")
+st.dataframe(
+    folds_display.round(2),
+    use_container_width=True,
+    hide_index=True,
+)
+
+st.write("**Aktual vs prediksi seluruh periode pengujian**")
 validation = result["validation"].set_index("date")
 st.line_chart(
-    validation[["actual", "model_prediction", "baseline_prediction"]],
+    validation[["actual", "model_prediction", "baseline_prediction", "weekly_prediction"]],
     x_label="Tanggal", y_label="Unit per hari",
 )
-with st.expander("🔬 Metodologi evaluasi (penting untuk AI Engineer)"):
+
+st.download_button(
+    "⬇️ Download Hasil Backtest CSV",
+    data=result["validation"].assign(
+        date=result["validation"]["date"].dt.strftime("%Y-%m-%d")
+    ).to_csv(index=False),
+    file_name="stocksense_backtest_v02.csv",
+    mime="text/csv",
+)
+
+st.subheader("5. Feature Importance — Random Forest")
+st.write(
+    "Menunjukkan fitur yang paling banyak digunakan model saat memprediksi. "
+    "Ini **bukan** bukti sebab-akibat."
+)
+st.bar_chart(result["importance"].set_index("feature")[["importance"]])
+
+with st.expander("🔬 Penjelasan metode dan batasan"):
     st.write(
-        "Model evaluasi dilatih hanya memakai data sampai **sebelum** 28 hari uji. "
-        "Lalu 28 hari tersebut diprediksi berturut-turut dengan **recursive forecasting**, "
-        "tanpa memasukkan penjualan aktual masa uji ke fitur prediksi. "
-        "Baseline memakai rata-rata penjualan 7 hari terakhir sebelum periode uji. "
-        "MAE lebih kecil berarti rata-rata kesalahan lebih kecil. "
-        "WAPE tidak tersedia jika total penjualan aktual pada periode uji adalah nol."
+        "Rolling-origin backtest menggunakan hingga tiga blok pengujian yang "
+        "masing-masing berisi 28 hari. Model dilatih ulang hanya menggunakan "
+        "data sebelum tiap blok. Perkiraan dalam blok dibuat secara rekursif, "
+        "tanpa memasukkan penjualan aktual blok tersebut sebagai fitur."
     )
     st.write(
-        "Sesudah evaluasi, model baru dilatih ulang memakai **seluruh** histori "
-        "untuk memprediksi tanggal setelah hari terakhir di CSV. "
-        "Satu periode uji belum membuktikan akurasi pada semua situasi."
+        "Dua baseline digunakan: rata-rata 7 hari terakhir dan pengulangan "
+        "pola penjualan 7 hari terakhir. MAE lebih kecil berarti lebih baik. "
+        "WAPE dihitung dari seluruh penjualan aktual dan tidak tersedia jika "
+        "total aktual bernilai nol."
     )
-    st.dataframe(result["validation"], use_container_width=True, hide_index=True)
+    st.write(
+        "Setelah backtest, Random Forest dilatih ulang dengan seluruh histori "
+        "untuk memprediksi masa depan. Prediksi tanggal mengikuti akhir dataset, "
+        "bukan otomatis mengikuti tanggal hari ini. Data demo berakhir 2026-11-30."
+    )
+    st.write(
+        "Belum mempertimbangkan promosi, stok habis, hari libur, pesanan masuk, "
+        "perubahan harga, dan ketidakpastian suplai. Usulan restock hanya simulasi."
+    )
 
 st.divider()
-st.caption("StockSense AI v0.1 • Portfolio learning project • Demo dataset is synthetic")
+st.caption("StockSense AI v0.2 • Portfolio learning project • Synthetic demo data")
