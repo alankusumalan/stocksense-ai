@@ -1,4 +1,4 @@
-"""StockSense AI v0.2: validated daily sales + rolling-origin forecasting.
+"""StockSense AI v3.0: validated daily sales + rolling-origin forecasting.
 
 The app does not send user data to an external API. It fits local models.
 """
@@ -160,8 +160,8 @@ def evaluate_and_forecast(product_data: pd.DataFrame, horizon: int = 7) -> dict:
     Only rows before each block can be used for model training or as lags.
     Shorter series (>= 120 days) use as many folds as data supports.
     """
-    if not (1 <= horizon <= 30):
-        raise ValueError("Pilih horizon 1 hingga 30 hari.")
+    if not (1 <= horizon <= 60):
+        raise ValueError("Pilih horizon 1 hingga 60 hari.")
 
     ordered = product_data.sort_values("date").reset_index(drop=True)
     if len(ordered) < MIN_DAYS:
