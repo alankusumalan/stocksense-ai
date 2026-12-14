@@ -64,10 +64,10 @@ class ValidationTests(unittest.TestCase):
 
     def test_pipeline_dates_and_nonnegative_predictions(self):
         product = self.valid.loc[self.valid["product"] == "Tas Daypack 20L"]
-        result = evaluate_and_forecast(product, horizon=7)
+        result = evaluate_and_forecast(product, horizon=40)
         self.assertEqual(result["fold_count"], 3)
         self.assertEqual(len(result["validation"]), 84)
-        self.assertEqual(len(result["future"]), 7)
+        self.assertEqual(len(result["future"]), 40)
         self.assertTrue((result["future"]["predicted_units"] >= 0).all())
         self.assertEqual(
             result["validation"]["date"].min(), product["date"].iloc[-84]
