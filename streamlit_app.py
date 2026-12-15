@@ -1,9 +1,10 @@
-"""StockSense AI 3.0 — demand forecasting and transparent inventory decisions."""
+"""StockSense AI 4.0 — demand forecasting, inventory policy and SQLite demo dashboard."""
 
 from __future__ import annotations
 
 import hashlib
 import json
+import sqlite3
 from io import BytesIO
 from pathlib import Path
 
@@ -12,10 +13,13 @@ import streamlit as st
 
 from forecast_engine import evaluate_and_forecast, prepare_sales_data
 from inventory_engine import calculate_inventory_plan
+from db_engine import dashboard_rows, init_db, latest_by_product, list_runs, save_run
 
-APP_VERSION = "3.0"
+APP_VERSION = "4.0"
 BASE_DIR = Path(__file__).resolve().parent
 SAMPLE_CSV = BASE_DIR / "sample_data" / "sales_history.csv"
+DB_FILE = BASE_DIR / "runtime" / "stocksense_demo.db"
+SESSION_KEY = "stock_v40_result"
 REQUIRED_RESULT_KEYS = {
     "fold_count", "folds", "weekly_mae", "best_method", "importance",
     "model_mae", "baseline_mae", "wape", "validation", "future",
@@ -29,10 +33,11 @@ st.set_page_config(
 )
 
 st.title("📦 StockSense AI")
-st.caption("Demand Forecasting • Rolling Backtest • Inventory Decisions | Versi 3.0")
+st.caption("Demand Forecasting • Inventory Dashboard • SQLite Demo | Versi 4.0")
 st.write(
     "Prediksi penjualan dengan **Random Forest** dan simulasikan keputusan stok "
-    "menggunakan **safety stock**, **reorder point**, dan **supplier lead time**."
+    "menggunakan **safety stock**, **reorder point**, dan **supplier lead time**. "
+    "Versi 4.0 menambahkan dashboard beberapa produk dan riwayat simulasi di SQLite."
 )
 st.info(
     "🧪 Ini proyek portofolio. Data demo bersifat **fiktif**, bukan stok atau "
@@ -40,6 +45,8 @@ st.info(
 )
 
 with st.sidebar:
+    page = st.radio("Halaman", ["📈 Analisis Produk", "📊 Inventory Dashboard", "🗄️ Riwayat SQLite"])
+    st.divider()
     st.header("⚙️ Sumber Data")
     source = st.radio("Pilih data", ["Data demo", "Upload CSV saya"])
     uploaded = None
@@ -77,6 +84,140 @@ with st.expander("📄 Format CSV dan aturan data"):
 
 products = sorted(data["product"].unique().tolist())
 data_hash = hashlib.sha256(data.to_csv(index=False).encode("utf-8")).hexdigest()
+
+# SQLite di sini hanya untuk snapshot data demo (bukan data unggahan pelanggan).
+# Di Streamlit Community Cloud, filesystem lokal TIDAK permanen setelah restart.
+try:
+    init_db(DB_FILE)
+except (OSError, sqlite3.Error) as exc:
+    st.error(f"SQLite lokal tidak bisa dibuka: {type(exc).__name__}. Periksa izin folder runtime.")
+    st.stop()
+
+
+def demo_snapshot(product_name: str, settings: dict, analysis: dict, plan: dict, last_date: str) -> dict:
+    """Ringkas hasil ML menjadi JSON tanpa menyimpan data penjualan mentah."""
+    return {
+        "source": "Data demo",
+        "product": product_name,
+        "data_hash": data_hash,
+        "history_end": last_date,
+        "settings": settings,
+        "metrics": {
+            "model_mae": round(float(analysis["model_mae"]), 4),
+            "baseline_mae": round(float(analysis["baseline_mae"]), 4),
+            "weekly_mae": round(float(analysis["weekly_mae"]), 4),
+            "wape": None if analysis["wape"] is None else round(float(analysis["wape"]), 3),
+            "fold_count": int(analysis["fold_count"]),
+            "best_method": str(analysis["best_method"]),
+            "total_forecast": round(float(analysis["total_forecast"]), 3),
+        },
+        "plan": plan,
+    }
+
+
+if page == "📊 Inventory Dashboard":
+    st.subheader("📊 Multi-Product Inventory Dashboard")
+    st.write(
+        "Ringkasan **hasil analisis yang sudah disimpan**, bukan stok real-time. "
+        "Setiap produk mengambil hasil simpan terbaru untuk dataset demo ini."
+    )
+    st.warning(
+        "Database SQLite ini **dibagikan ke semua pengunjung aplikasi demo** dan file dapat "
+        "hilang saat Streamlit Cloud restart/redeploy. Simpan hanya data fiktif. "
+        "Unduh CSV untuk backup."
+    )
+    if source != "Data demo":
+        st.info("Dashboard bersama hanya menggunakan Data demo. Pilih 'Data demo' di sidebar.")
+        st.stop()
+
+    with st.expander("🧪 Isi dashboard dengan analisis seluruh produk demo", expanded=False):
+        st.write(
+            "Tombol ini melatih model masing-masing produk dari dataset fiktif, lalu "
+            "menyimpan satu snapshot per produk. Stok awal yang dipakai hanya contoh."
+        )
+        demo_inventory = {
+            "Botol Minum Outdoor": 80,
+            "Tas Daypack 20L": 40,
+            "Jaket Hujan": 60,
+        }
+        st.caption("Pengaturan: lead time 7 hari; cakupan 7 hari; service level 95%; variasi lead time 1 hari.")
+        if st.button("🚀 Analisis & simpan semua produk demo", type="primary"):
+            progress = st.progress(0)
+            try:
+                for idx, name in enumerate(products, start=1):
+                    group = data.loc[data["product"] == name].sort_values("date")
+                    analysis = evaluate_and_forecast(group, horizon=14)
+                    if REQUIRED_RESULT_KEYS.difference(analysis):
+                        raise ValueError("Versi forecast_engine.py belum cocok dengan UI 4.0.")
+                    initial_stock = demo_inventory.get(name, 50)
+                    plan = calculate_inventory_plan(
+                        analysis["future"], analysis["validation"],
+                        on_hand=initial_stock, on_order=0, backorders=0,
+                        lead_time_days=7, review_days=7,
+                        service_level=95, lead_time_std_days=1.0,
+                    )
+                    settings = {
+                        "on_hand": initial_stock, "on_order": 0, "backorders": 0,
+                        "lead_time": 7, "review_days": 7,
+                        "service_level": 95, "lead_time_std": 1.0,
+                    }
+                    save_run(DB_FILE, demo_snapshot(
+                        name, settings, analysis, plan, str(group["date"].iloc[-1].date())
+                    ))
+                    progress.progress(idx / len(products))
+                st.success("Selesai. Snapshot semua produk demo telah disimpan ke SQLite lokal.")
+            except (ValueError, KeyError, OSError, sqlite3.Error) as exc:
+                st.error(f"Proses batch gagal: {exc}")
+
+    records = latest_by_product(list_runs(DB_FILE), data_hash=data_hash)
+    if not records:
+        st.info("Belum ada snapshot. Klik 'Analisis & simpan semua produk demo' atau simpan satu produk di halaman Analisis Produk.")
+        st.stop()
+    summary = pd.DataFrame(dashboard_rows(records))
+    total_order = int(summary["Usulan order"].sum())
+    to_reorder = int((summary["Status"] == "Perlu restock").sum())
+    col1, col2, col3 = st.columns(3)
+    col1.metric("Produk dianalisis", len(records))
+    col2.metric("Perlu restock", to_reorder)
+    col3.metric("Total usulan order", f"{total_order:,} unit")
+    st.dataframe(summary, hide_index=True, use_container_width=True)
+    st.bar_chart(summary.set_index("Produk")[["Usulan order", "Reorder point"]])
+    st.download_button(
+        "⬇️ Download Dashboard CSV",
+        data=summary.to_csv(index=False).encode("utf-8-sig"),
+        file_name="stocksense_dashboard_v40.csv", mime="text/csv",
+    )
+    st.caption("Jumlah order adalah simulasi dari analisis terakhir; tidak ada pembelian otomatis.")
+    st.stop()
+
+if page == "🗄️ Riwayat SQLite":
+    st.subheader("🗄️ Riwayat Analisis — SQLite Lokal")
+    st.warning(
+        "Data di halaman ini adalah **snapshot data demo yang dapat dilihat pengunjung lain**. "
+        "SQLite lokal bukan penyimpanan permanen pada Streamlit Community Cloud."
+    )
+    records = list_runs(DB_FILE)
+    st.metric("Snapshot tersimpan", len(records))
+    if not records:
+        st.info("Belum ada riwayat. Jalankan analisis Data demo dan simpan hasilnya terlebih dahulu.")
+        st.stop()
+    rows = dashboard_rows(records)
+    history = pd.DataFrame(rows)
+    history.insert(0, "ID", [item["id"] for item in records])
+    st.dataframe(history, use_container_width=True, hide_index=True)
+    st.download_button(
+        "⬇️ Download Riwayat CSV",
+        data=history.to_csv(index=False).encode("utf-8-sig"),
+        file_name="stocksense_history_v40.csv", mime="text/csv",
+    )
+    st.download_button(
+        "⬇️ Backup Riwayat JSON",
+        data=json.dumps(records, indent=2, ensure_ascii=False, allow_nan=False),
+        file_name="stocksense_history_v40.json", mime="application/json",
+    )
+    st.caption("Maksimum 500 rekaman terakhir ditampilkan. Data CSV unggahan tidak disimpan ke SQLite.")
+    st.stop()
+
 
 st.subheader("1. Atur prediksi dan inventaris")
 with st.form("forecast_form"):
@@ -132,7 +273,7 @@ if submitted:
             if missing_keys:
                 raise ValueError(
                     "forecast_engine.py masih versi lama. Timpa seluruh file tersebut "
-                    "dengan versi 3.0. Key yang belum tersedia: " + ", ".join(sorted(missing_keys))
+                    "dengan versi 4.0. Key yang belum tersedia: " + ", ".join(sorted(missing_keys))
                 )
             plan = calculate_inventory_plan(
                 analysis["future"],
@@ -145,14 +286,14 @@ if submitted:
                 service_level=int(service_level),
                 lead_time_std_days=float(lead_time_std),
             )
-        st.session_state["stock_v30_result"] = {
+        st.session_state[SESSION_KEY] = {
             "selection": selection, "analysis": analysis, "plan": plan,
         }
     except (ValueError, KeyError, TypeError) as exc:
-        st.session_state.pop("stock_v30_result", None)
+        st.session_state.pop(SESSION_KEY, None)
         st.error(f"Analisis gagal: {exc}")
 
-saved = st.session_state.get("stock_v30_result")
+saved = st.session_state.get(SESSION_KEY)
 if saved is None or saved.get("selection") != selection:
     st.info("Klik **Analisis Prediksi & Keputusan Stok** untuk menghitung hasil pada pengaturan ini.")
     st.stop()
@@ -160,7 +301,7 @@ if saved is None or saved.get("selection") != selection:
 result = saved.get("analysis", {})
 plan = saved.get("plan", {})
 if REQUIRED_RESULT_KEYS.difference(result) or not {"reorder_point", "recommended_order", "safety_stock"}.issubset(plan):
-    st.session_state.pop("stock_v30_result", None)
+    st.session_state.pop(SESSION_KEY, None)
     st.warning("Format hasil dari sesi lama tidak cocok. Jalankan analisis ulang.")
     st.stop()
 
@@ -175,7 +316,7 @@ st.dataframe(forecast.assign(predicted_units=forecast["predicted_units"].round(1
 st.download_button(
     "⬇️ Download Forecast CSV",
     data=forecast.assign(date=forecast["date"].dt.strftime("%Y-%m-%d")).to_csv(index=False),
-    file_name="stocksense_forecast_v30.csv", mime="text/csv",
+    file_name="stocksense_forecast_v40.csv", mime="text/csv",
 )
 
 st.subheader("4. Rolling Backtest — beberapa periode waktu")
@@ -212,14 +353,14 @@ st.download_button(
     data=result["validation"].assign(
         date=result["validation"]["date"].dt.strftime("%Y-%m-%d")
     ).to_csv(index=False),
-    file_name="stocksense_backtest_v30.csv", mime="text/csv",
+    file_name="stocksense_backtest_v40.csv", mime="text/csv",
 )
 
 st.subheader("5. Feature Importance")
 st.bar_chart(result["importance"].set_index("feature")[["importance"]])
 st.caption("Feature importance tidak membuktikan sebab-akibat.")
 
-st.subheader("6. Inventory Decision — Versi 3.0")
+st.subheader("6. Inventory Decision — Versi 4.0")
 d1, d2, d3, d4 = st.columns(4)
 d1.metric("Safety Stock", f"{plan['safety_stock']:,} unit")
 d2.metric("Reorder Point (ROP)", f"{plan['reorder_point']:,} unit")
@@ -279,7 +420,7 @@ report = {
 st.download_button(
     "⬇️ Download Inventory Report JSON",
     data=json.dumps(report, ensure_ascii=False, indent=2),
-    file_name="stocksense_inventory_report_v30.json", mime="application/json",
+    file_name="stocksense_inventory_report_v40.json", mime="application/json",
 )
 
 with st.expander("🔬 Asumsi, batasan, dan keamanan keputusan"):
@@ -306,3 +447,40 @@ with st.expander("🔬 Asumsi, batasan, dan keamanan keputusan"):
 
 st.divider()
 st.caption("StockSense AI v3.0 • Machine Learning Portfolio • Demo, not a live inventory system")
+
+
+# ============================================
+# V4: simpan hasil analisis demo ke SQLite lokal
+# ============================================
+st.subheader("7. Simpan Snapshot Analisis — Versi 4.0")
+if source == "Data demo":
+    st.write(
+        "Simpan hasil ini untuk dilihat pada **Inventory Dashboard** dan **Riwayat SQLite**. "
+        "Hanya ringkasan metrik dan keputusan stok dari dataset fiktif yang disimpan."
+    )
+    if st.button("💾 Simpan Analisis Data Demo ke SQLite"):
+        try:
+            settings = {
+                "on_hand": int(on_hand), "on_order": int(on_order),
+                "backorders": int(backorders), "lead_time": int(lead_time),
+                "review_days": int(review_days), "service_level": int(service_level),
+                "lead_time_std": float(lead_time_std),
+            }
+            run_id = save_run(
+                DB_FILE,
+                demo_snapshot(product, settings, result, plan, str(history_end.date())),
+            )
+            st.success(f"Snapshot demo tersimpan! ID SQLite: {run_id}. Buka Inventory Dashboard pada sidebar.")
+        except (ValueError, TypeError, KeyError, OSError, sqlite3.Error) as exc:
+            st.error(f"Gagal menyimpan snapshot: {exc}")
+else:
+    st.info(
+        "Untuk melindungi data yang mungkin sensitif, hasil dari CSV unggahan **tidak** "
+        "disimpan ke database demo bersama. Kamu tetap dapat mengunduh report JSON di atas."
+    )
+
+st.caption(
+    "SQLite pada komputer lokal dapat menyimpan data antar sesi. "
+    "Pada Streamlit Community Cloud, file database bisa hilang ketika aplikasi restart. "
+    "Untuk data produksi diperlukan database eksternal dan autentikasi pengguna."
+)
