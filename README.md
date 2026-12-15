@@ -1,90 +1,120 @@
-[README.md](https://github.com/user-attachments/files/36330046/README.md)
-# 📦 StockSense AI 3.0
+[README.md](https://github.com/user-attachments/files/36360433/README.md)
+# 📦 StockSense AI 4.0 — Multi-Product Inventory Dashboard
 
-**Demand Forecasting & Inventory Planning — Machine Learning Portfolio**
+**Machine Learning Demand Forecasting • Inventory Policy • SQLite Demo History**
 
-StockSense AI trains a scikit-learn Random Forest on daily unit sales, evaluates it with rolling-origin backtests and two naive baselines, then produces an **illustrative** inventory policy with supplier lead time, safety stock, reorder point, and order-up-to quantity.
+StockSense AI predicts daily sales with a Random Forest model, evaluates its accuracy against two baseline methods over chronological rolling holdouts, and simulates safety stock, reorder point, and order quantity. Version 4.0 adds a **multi-product dashboard** and **local SQLite snapshots for synthetic demo products**.
+
+> ⚠️ Educational project. Demo data is synthetic, no real purchase orders are placed, and the forecasts do not automatically update to today's date. Local SQLite storage on Streamlit Community Cloud is **ephemeral** and may be lost on restart or redeployment. Snapshots are **shared across visitors** if hosted publicly. Do not use real inventory records or private information in the shared database.
 
 ## Features
 
-- Upload a CSV or use an included **synthetic** 365-day dataset for three outdoor products.
-- Validate input (`date`, `product`, `units_sold`) with one consecutive daily observation per product, at least 120 days each.
-- Train a Random Forest using lagged sales, rolling features, and calendar features.
-- Evaluate up to three separate 28-day rolling-origin holdouts; compare Random Forest with 7-day average and weekly repeating demand.
-- Show MAE, WAPE, feature importances, future forecasts and CSV export.
-- Specify `on_hand`, `on_order`, `backorders`, supplier expected lead time, review coverage days, desired cycle service level, and assumed lead-time standard deviation.
-- Compute forecast-informed safety stock, reorder point and suggested order quantity using a **simplified inventory model**. Export inventory report JSON.
-- No LLM API key, paid services, or cloud database required.
+### 📈 Analisis Produk
 
-## Run locally
+- Use bundled synthetic CSV or upload a structured CSV with `date,product,units_sold`.
+- Validate daily date continuity and numeric nonnegative unit sales (min. 120 observations per product).
+- Train Random Forest with lag and rolling features.
+- Run up to three 28-day rolling backtests and compare to 7-day average and weekly-repeat baselines.
+- Display MAE, WAPE, feature importances and future predictions; download CSV results.
+- Plan inventory with lead time, safety stock, reorder point, on-hand, on-order and backorders.
+- Save **demo-only** forecast+inventory snapshots into SQLite; raw sales data is not saved.
+
+### 📊 Inventory Dashboard
+
+- List the most recently **saved** inventory simulation per product.
+- View total proposed replenishment units, number of products needing restock, and per-product details.
+- For the three included synthetic products, run a batch calculation with explicitly labeled fictional starting stocks.
+- Export the overview as CSV.
+
+### 🗄️ Riwayat SQLite
+
+- View the newest 500 saved synthetic demo snapshots.
+- Export historical overview CSV or JSON snapshots.
+- Stored values include forecast evaluation metrics and inventory plans—not individual sales observations.
+
+## Files
+
+```text
+stocksense-ai/
+├── streamlit_app.py              # 3-page Streamlit interface
+├── forecast_engine.py            # Random Forest & rolling backtests (unchanged from v3)
+├── inventory_engine.py           # Inventory policy math (unchanged from v3)
+├── db_engine.py                  # NEW SQLite demo snapshots & summary
+├── requirements.txt
+├── README.md
+├── .gitignore                    # UPDATED: prevents committing runtime databases
+├── .streamlit/config.toml
+├── sample_data/sales_history.csv # Synthetic daily sales data
+└── tests/
+    ├── test_forecast_engine.py
+    ├── test_inventory_engine.py
+    └── test_db_engine.py         # NEW database tests
+```
+
+Runtime-only folder created when the app starts: `runtime/` (SQLite file, ignored by Git).
+
+## How to run
 
 ```bash
 python -m pip install -r requirements.txt
 streamlit run streamlit_app.py
 ```
 
-### Automated tests
+Run automated tests:
 
 ```bash
 python -m unittest discover -s tests -v
 ```
 
-## Deploy to Streamlit Community Cloud
+No API key or paid LLM service is needed. The app relies on Python, Pandas and scikit-learn.
 
-Repository: `alankusumalan/stocksense-ai` (or your own repo). Set **Main file** to `streamlit_app.py`. No Secrets are required for v3.0.
+## Upgrade from StockSense AI 3.0
 
-## File structure
+Replace whole file contents in your existing GitHub repository:
 
-```text
-stocksense-ai/
-├── streamlit_app.py                  # UI and charts
-├── forecast_engine.py                # ML and chronological backtesting
-├── inventory_engine.py               # Stock policy calculations (NEW)
-├── requirements.txt
-├── README.md
-├── .gitignore
-├── .streamlit/config.toml
-├── sample_data/sales_history.csv     # Synthetic daily sales, 3 products
-└── tests/
-    ├── test_forecast_engine.py
-    └── test_inventory_engine.py      # NEW
-```
+1. `streamlit_app.py`
+2. `README.md`
+3. `.gitignore`
 
-## Inventory logic
+Create new files:
 
-For expected supplier lead time **L** and extra coverage **R** (days):
+4. `db_engine.py`
+5. `tests/test_db_engine.py`
 
-1. Forecast daily demand over `L + R` using Random Forest trained on observed history only.
-2. Estimate daily forecast error standard deviation `σe` from rolling-backtest residuals `actual − predicted`.
-3. Approximate safety stock during lead time: `ceil(z × sqrt(L × σe² + (mean_daily_demand × lead_time_sd)²))`.
-4. Set reorder point: `ceil(predicted_demand_during_lead_time + safety_stock)`.
-5. Inventory position: `on_hand + on_order − backorders`.
-6. Compute an order-up-to level using forecast demand during `L + R` plus a similar safety buffer for the longer window.
-7. If inventory position is **at or below** the reorder point, suggest `max(0, order_up_to − inventory_position)` units. Otherwise suggest zero.
+**Do not change** `forecast_engine.py`, `inventory_engine.py`, `requirements.txt`, `.streamlit/config.toml`, the CSV, or existing tests. The *complete* ZIP includes every file if you prefer a full clean repository.
 
-A cycle service level of 90%, 95%, 98%, or 99% determines `z` from the standard normal distribution. This is an **assumption-based illustration**, not a calibrated guarantee or optimal purchasing policy. The model assumes independently distributed forecast errors and independence from supplier lead time. `lead_time_sd` is an estimated **input**; no supplier history is included. Historic sales can underestimate unconstrained demand during stockouts. Purchase orders are included in inventory position without their arrival dates, so the tool cannot accurately predict stockouts before inbound deliveries. The app never places an order.
+## Demo walkthrough
 
-**Model selection note:** even if a baseline wins the backtest, the inventory calculation currently uses the Random Forest forecast and warns the user. This behavior is transparent by design, not silent automatic model selection.
+1. Open the **📊 Inventory Dashboard** page. Select **Data demo**.
+2. Open **Isi dashboard dengan analisis seluruh produk demo**.
+3. Click **Analisis & simpan semua produk demo**. This calculates the three products using the existing forecasting pipeline, then stores the resulting demo snapshots.
+4. Confirm the table, KPI cards and product chart display; optionally download CSV.
+5. Open **🗄️ Riwayat SQLite**. Confirm snapshots appear and export JSON.
+6. Open **📈 Analisis Produk**, choose one demo product, adjust supplier lead time, stock, and service level; click **Analisis Prediksi & Keputusan Stok** then **Simpan Analisis Data Demo ke SQLite**.
+7. Return to the dashboard to see the newest saved result for this product.
 
-## Demo input
+**Demo batch inputs:** lead time 7 days, coverage 7 days, service level 95%, standard deviation of supplier lead time assumed 1 day; on-hand 80 units for Botol Minum Outdoor, 40 for Tas Daypack 20L, and 60 for Jaket Hujan.
 
-- Product: `Botol Minum Outdoor`
-- Supplier lead time: `7` days
-- Additional coverage: `7` days
-- Desired service level: `95%`
-- On-hand inventory: `80` units
-- Already ordered: `0` units
-- Backorders: `0` units
-- Supplier lead-time SD: `1.0` day (assumed)
+**Dates:** The bundled sample sales history ends on **November 30, 2026**, so forecasts begin December 1, 2026. They are not predictions for the user's current date.
 
-The sample history ends **2026-11-30**. Resulting dates are an offline demo forecast from **2026-12-01**, not forecasts from the user's current date.
+## Limitations and security
 
-## Technical and portfolio learning objectives
+- **No durable database on Community Cloud:** local writes may be removed on app restart/redeploy. Export CSV or JSON backups; use an external managed SQL database for production persistence.
+- **Demo snapshots are shared:** any visitor using the same running app instance can see saved demo records. Do not store personal or business-sensitive information. Saving is intentionally disabled for uploaded CSV datasets.
+- **No individual logins:** a public shared demo is not multi-tenant storage. Real business use requires authenticated accounts and tenant-level access control.
+- **SQLite persistence is different from production:** a local run retains the DB file across Streamlit reruns, but deploying the app on Community Cloud does not promise durable storage.
+- **No automatic ordering:** a reorder recommendation is an illustration, not a purchase order or guarantee of stock availability.
+- **No supplier arrivals modeled:** `on_order` includes outstanding purchase quantities without estimated arrival times.
+- **Historical stockouts:** sales may understate demand when past inventory was unavailable.
+- **Method selection:** reorder planning uses Random Forest results even when a baseline wins backtesting; this is explicitly disclosed in the app.
+- **Forecast uncertainty:** uses an illustrative approximation; normality and independence assumptions may fail in actual retail datasets.
 
-- Time series feature engineering without future leakage.
-- Chronological rolling backtesting versus baselines.
-- Modeling forecast error uncertainty for safety buffers.
-- Separating core logic from UI, using deterministic functions and unit tests.
-- Documenting limits clearly when using predictions for inventory decisions.
+## Technical highlights for portfolio
 
-**Disclaimer:** Demonstration code, synthetic data, no automatic purchasing, no supplier integration. Validate any real deployment with domain experts and actual inventory/lead-time data.
+- Separate machine learning, inventory maths and SQL persistence layers.
+- Deterministic time-series evaluation and anti-leakage checks.
+- SQLite table schema and parameterized SQL statements.
+- Data fingerprint filtering to avoid mixing demo histories with different CSV versions.
+- Unit testing with isolated temporary SQLite databases; no API keys needed.
+
+Future stage: production data architecture (persistent managed PostgreSQL, migrations, auth/RBAC, async jobs, monitoring and CI/CD).
