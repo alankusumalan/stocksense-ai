@@ -1,4 +1,4 @@
-"""StockSense AI 4.0 — demand forecasting, inventory policy and SQLite demo dashboard."""
+"""StockSense AI 5.0 — forecasting, inventory, SQLite and offline monitoring."""
 
 from __future__ import annotations
 
@@ -7,6 +7,7 @@ import json
 import sqlite3
 from io import BytesIO
 from pathlib import Path
+from datetime import date
 
 import pandas as pd
 import streamlit as st
@@ -14,12 +15,14 @@ import streamlit as st
 from forecast_engine import evaluate_and_forecast, prepare_sales_data
 from inventory_engine import calculate_inventory_plan
 from db_engine import dashboard_rows, init_db, latest_by_product, list_runs, save_run
+from monitoring_engine import assess_product_monitoring, monitoring_table
 
-APP_VERSION = "4.0"
+APP_VERSION = "5.0"
 BASE_DIR = Path(__file__).resolve().parent
 SAMPLE_CSV = BASE_DIR / "sample_data" / "sales_history.csv"
 DB_FILE = BASE_DIR / "runtime" / "stocksense_demo.db"
-SESSION_KEY = "stock_v40_result"
+SESSION_KEY = "stock_v50_result"
+MONITOR_SESSION_KEY = "stock_v50_monitoring"
 REQUIRED_RESULT_KEYS = {
     "fold_count", "folds", "weekly_mae", "best_method", "importance",
     "model_mae", "baseline_mae", "wape", "validation", "future",
@@ -33,11 +36,11 @@ st.set_page_config(
 )
 
 st.title("📦 StockSense AI")
-st.caption("Demand Forecasting • Inventory Dashboard • SQLite Demo | Versi 4.0")
+st.caption("Demand Forecasting • Inventory Dashboard • SQLite Demo • Monitoring | Versi 5.0")
 st.write(
     "Prediksi penjualan dengan **Random Forest** dan simulasikan keputusan stok "
     "menggunakan **safety stock**, **reorder point**, dan **supplier lead time**. "
-    "Versi 4.0 menambahkan dashboard beberapa produk dan riwayat simulasi di SQLite."
+    "Versi 5.0 menambahkan pemeriksaan kualitas prediksi, kesegaran data, dan CI otomatis."
 )
 st.info(
     "🧪 Ini proyek portofolio. Data demo bersifat **fiktif**, bukan stok atau "
@@ -45,7 +48,7 @@ st.info(
 )
 
 with st.sidebar:
-    page = st.radio("Halaman", ["📈 Analisis Produk", "📊 Inventory Dashboard", "🗄️ Riwayat SQLite"])
+    page = st.radio("Halaman", ["📈 Analisis Produk", "📊 Inventory Dashboard", "🗄️ Riwayat SQLite", "🧪 Model Monitoring"])
     st.divider()
     st.header("⚙️ Sumber Data")
     source = st.radio("Pilih data", ["Data demo", "Upload CSV saya"])
@@ -190,6 +193,112 @@ if page == "📊 Inventory Dashboard":
     st.caption("Jumlah order adalah simulasi dari analisis terakhir; tidak ada pembelian otomatis.")
     st.stop()
 
+if page == "🧪 Model Monitoring":
+    st.subheader("🧪 Model Monitoring & Evaluation — Versi 5.0")
+    st.write(
+        "Ini **evaluasi offline** dari dataset dan rolling backtest, bukan monitoring "
+        "prediksi real-time. Perubahan rata-rata penjualan 28 hari adalah indikator "
+        "sederhana, bukan bukti *model drift*."
+    )
+    st.warning(
+        "Dataset demo berakhir 30 November 2026; peringatan kesegaran data "
+        "berdasarkan tanggal sekarang adalah perilaku yang diharapkan. "
+        "Tidak ada data pribadi yang disimpan di dashboard ini."
+    )
+    if source != "Data demo":
+        st.info("Monitoring batch Versi 5.0 hanya untuk Data demo. Pilih 'Data demo' di sidebar.")
+        st.stop()
+
+    with st.form("monitoring_controls"):
+        c1, c2, c3 = st.columns(3)
+        with c1:
+            stale_days = st.number_input("Peringatan jika data lebih tua dari (hari)", 1, 3650, 30)
+        with c2:
+            wape_threshold = st.number_input("Batas WAPE backtest (%)", 0.0, 500.0, 30.0, 5.0)
+        with c3:
+            shift_threshold = st.number_input("Batas perubahan rata-rata 28 hari (%)", 0.0, 500.0, 35.0, 5.0)
+        run_monitoring = st.form_submit_button("🧪 Jalankan Evaluasi 3 Produk Demo", type="primary")
+
+    monitoring_selection = {
+        "hash": data_hash,
+        "evaluated_on": date.today().isoformat(),
+        "stale_days": int(stale_days),
+        "wape_threshold": float(wape_threshold),
+        "shift_threshold": float(shift_threshold),
+    }
+    if run_monitoring:
+        try:
+            report_rows = []
+            progress = st.progress(0)
+            with st.spinner("Melatih dan mengevaluasi semua produk demo..."):
+                for i, name in enumerate(products, start=1):
+                    group = data.loc[data["product"] == name].sort_values("date").copy()
+                    analysis = evaluate_and_forecast(group, horizon=14)
+                    if REQUIRED_RESULT_KEYS.difference(analysis):
+                        raise ValueError("Format forecast_engine.py belum cocok dengan aplikasi 5.0.")
+                    report_rows.append(assess_product_monitoring(
+                        group, analysis,
+                        stale_after_days=int(stale_days),
+                        max_wape_pct=float(wape_threshold),
+                        demand_shift_pct=float(shift_threshold),
+                    ))
+                    progress.progress(i / len(products))
+            st.session_state[MONITOR_SESSION_KEY] = {
+                "selection": monitoring_selection,
+                "records": report_rows,
+            }
+            st.success("Evaluasi offline selesai.")
+        except (ValueError, KeyError, TypeError, OSError) as exc:
+            st.session_state.pop(MONITOR_SESSION_KEY, None)
+            st.error(f"Evaluasi gagal: {exc}")
+
+    saved_monitor = st.session_state.get(MONITOR_SESSION_KEY)
+    if not saved_monitor or saved_monitor.get("selection") != monitoring_selection:
+        st.info("Klik **Jalankan Evaluasi 3 Produk Demo** untuk menampilkan laporan pada ambang yang dipilih.")
+        st.stop()
+
+    records = saved_monitor["records"]
+    warning_count = sum(bool(r["alerts"]) for r in records)
+    rf_best = sum(r["mae_random_forest"] <= r["best_baseline_mae"] for r in records)
+    m1, m2, m3 = st.columns(3)
+    m1.metric("Produk dievaluasi", len(records))
+    m2.metric("Produk perlu ditinjau", warning_count)
+    m3.metric("RF unggul / setara baseline", f"{rf_best}/{len(records)}")
+
+    table = monitoring_table(records)
+    st.dataframe(table, hide_index=True, use_container_width=True)
+    st.write("**Perbandingan MAE menurut produk**")
+    st.bar_chart(table.set_index("Produk")[["MAE RF", "MAE Baseline Terbaik"]])
+    for record in records:
+        with st.expander(f"{record['product']} — {record['status']}"):
+            st.write(
+                f"Backtest: {record['fold_count']} fold; "
+                f"MAE RF {record['mae_random_forest']:.2f}; "
+                f"WAPE {record['wape_pct'] if record['wape_pct'] is not None else 'N/A'}%."
+            )
+            if record["alerts"]:
+                for alert in record["alerts"]:
+                    st.warning(alert)
+            else:
+                st.success("Tidak ada ambang demo terlampaui. Ini bukan jaminan kinerja produksi.")
+
+    st.download_button(
+        "⬇️ Download Monitoring CSV",
+        data=table.to_csv(index=False).encode("utf-8-sig"),
+        file_name="stocksense_monitoring_v50.csv", mime="text/csv",
+    )
+    st.download_button(
+        "⬇️ Download Monitoring JSON",
+        data=json.dumps(records, indent=2, ensure_ascii=False, allow_nan=False),
+        file_name="stocksense_monitoring_v50.json", mime="application/json",
+    )
+    st.caption(
+        "Monitoring ini tidak terhubung ke transaksi nyata atau scheduler. "
+        "GitHub Actions menjalankan evaluasi secara otomatis ketika kode berubah."
+    )
+    st.stop()
+
+
 if page == "🗄️ Riwayat SQLite":
     st.subheader("🗄️ Riwayat Analisis — SQLite Lokal")
     st.warning(
@@ -316,7 +425,7 @@ st.dataframe(forecast.assign(predicted_units=forecast["predicted_units"].round(1
 st.download_button(
     "⬇️ Download Forecast CSV",
     data=forecast.assign(date=forecast["date"].dt.strftime("%Y-%m-%d")).to_csv(index=False),
-    file_name="stocksense_forecast_v40.csv", mime="text/csv",
+    file_name="stocksense_forecast_v50.csv", mime="text/csv",
 )
 
 st.subheader("4. Rolling Backtest — beberapa periode waktu")
@@ -353,14 +462,14 @@ st.download_button(
     data=result["validation"].assign(
         date=result["validation"]["date"].dt.strftime("%Y-%m-%d")
     ).to_csv(index=False),
-    file_name="stocksense_backtest_v40.csv", mime="text/csv",
+    file_name="stocksense_backtest_v50.csv", mime="text/csv",
 )
 
 st.subheader("5. Feature Importance")
 st.bar_chart(result["importance"].set_index("feature")[["importance"]])
 st.caption("Feature importance tidak membuktikan sebab-akibat.")
 
-st.subheader("6. Inventory Decision — Versi 4.0")
+st.subheader("6. Inventory Decision — Versi 5.0")
 d1, d2, d3, d4 = st.columns(4)
 d1.metric("Safety Stock", f"{plan['safety_stock']:,} unit")
 d2.metric("Reorder Point (ROP)", f"{plan['reorder_point']:,} unit")
@@ -420,7 +529,7 @@ report = {
 st.download_button(
     "⬇️ Download Inventory Report JSON",
     data=json.dumps(report, ensure_ascii=False, indent=2),
-    file_name="stocksense_inventory_report_v40.json", mime="application/json",
+    file_name="stocksense_inventory_report_v50.json", mime="application/json",
 )
 
 with st.expander("🔬 Asumsi, batasan, dan keamanan keputusan"):
@@ -446,13 +555,13 @@ with st.expander("🔬 Asumsi, batasan, dan keamanan keputusan"):
     )
 
 st.divider()
-st.caption("StockSense AI v3.0 • Machine Learning Portfolio • Demo, not a live inventory system")
+st.caption("StockSense AI v5.0 • Machine Learning Portfolio • Demo, not a live inventory system")
 
 
 # ============================================
 # V4: simpan hasil analisis demo ke SQLite lokal
 # ============================================
-st.subheader("7. Simpan Snapshot Analisis — Versi 4.0")
+st.subheader("7. Simpan Snapshot Analisis — Versi 5.0")
 if source == "Data demo":
     st.write(
         "Simpan hasil ini untuk dilihat pada **Inventory Dashboard** dan **Riwayat SQLite**. "
