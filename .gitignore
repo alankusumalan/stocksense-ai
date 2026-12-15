@@ -12,3 +12,6 @@ runtime/
 *.db
 *.db-shm
 *.db-wal
+
+# Offline evaluation outputs (CI artifacts are uploaded separately)
+artifacts/
