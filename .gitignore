@@ -6,3 +6,9 @@ __pycache__/
 .venv/
 .pytest_cache/
 .DS_Store
+
+# StockSense AI 4.0 local SQLite demo database (never commit)
+runtime/
+*.db
+*.db-shm
+*.db-wal
