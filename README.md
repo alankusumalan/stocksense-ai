@@ -1,127 +1,134 @@
-[README.md](https://github.com/user-attachments/files/36390513/README.md)
-# 📦 StockSense AI 5.0 — Demand Forecasting, Inventory Planning & ML Monitoring
+[README.md](https://github.com/user-attachments/files/36440373/README.md)
+# 📦 StockSense AI 6.0 — Demand Forecasting, Experiment Tracking & Scenario Simulation
 
 **Python • Pandas • scikit-learn • Streamlit • SQLite • GitHub Actions**
 
-StockSense AI is a portfolio project demonstrating an end-to-end tabular ML workflow: daily sales validation, feature engineering, Random Forest demand forecasts, chronological backtests against simple baselines, inventory reorder simulations, SQL-backed demo summaries, and reproducible offline model monitoring.
+StockSense AI is an end-to-end Machine Learning portfolio demo. It validates daily sales, trains a Random Forest model with leak-resistant lag/rolling features, backtests it against simple baselines, simulates inventory reorder policies, and records **synthetic-only experiment results**. No LLM API key or external paid service is required.
 
-**Version 5.0 adds a dedicated Monitoring & Evaluation page and automatic CI checks.** It does not need an LLM API key or a paid data source.
+> **Portfolio/simulation only.** The included sales history, prices, and stock positions are synthetic. The project is not a live inventory system. **No buying is automated**, and simulated service-level targets are not guarantees of real-world stock availability.
 
-> **Demo only:** All bundled sales and inventory figures are synthetic. StockSense AI is not connected to real-time inventory, payments, suppliers, or shopping orders. Inventory suggestions must be checked by humans.
+## App pages
 
-## What the app does
-
-| Page | Description |
+| Page | Purpose |
 |---|---|
-| 📈 Analisis Produk | Train and forecast a selected product, display rolling backtests, MAE/WAPE and feature importance, calculate safety stock/reorder point/order quantity. |
-| 📊 Inventory Dashboard | View saved summaries of multiple synthetic products and simulate a full batch; export dashboard CSV. |
-| 🗄️ Riwayat SQLite | Review and export saved synthetic-demo snapshot history to CSV/JSON. |
-| 🧪 Model Monitoring | Re-evaluate all three products, compare MAE against baselines, flag data staleness, high WAPE and recent-demand changes; export offline monitoring report. |
+| 📈 Analisis Produk | Forecast sales, review rolling backtests and feature importance, calculate inventory order simulations. |
+| 📊 Inventory Dashboard | Compare latest synthetic snapshots for three products; export CSV. |
+| 🗄️ Riwayat SQLite | View/export locally stored **demo-only** inventory snapshots. |
+| 🧪 Model Monitoring | Run offline evaluation of data freshness, model MAE against baseline, WAPE, and recent sales changes. |
+| 🔬 Experiment Lab — NEW | Compare three candidate methods on the **same backtest rows**, rank by MAE, inspect fold metrics, and optionally save synthetic-demo metrics to SQLite. |
+| 💸 Scenario Simulator — NEW | Compare safety stock, reorder points, order quantities, and assumed purchase capital across 90%, 95%, 98%, and 99% target service levels. |
 
-## What's new in Version 5.0
+## What's new in 6.0
 
-- **Monitoring engine** (`monitoring_engine.py`): validated checks with configurable warning thresholds.
-- **Offline evaluation script** (`python -m scripts.evaluate_demo`): evaluates the included CSV, prints result summaries, writes `artifacts/evaluation_report.json` and `.csv`.
-- **Continuous Integration** (`.github/workflows/ci.yml`): syntax checking, all unit tests, offline evaluation on pushes/PRs and manual dispatch. Uploads downloadable report artifacts.
-- **Model Card** (`MODEL_CARD.md`): methodology, limitations and scope of each metric.
-- Maintains all v4 dashboard, inventory policy and SQLite functions; uses no new Python library dependencies.
+- `experiment_engine.py`: rank Random Forest, seven-day average, and weekly-repeat using the same chronological validation rows. Provides MAE, RMSE, WAPE and signed bias. Winner is the lowest-MAE method on historical folds, **not a guarantee of future accuracy**.
+- `scenario_engine.py`: call the validated inventory policy four times with varying target cycle service levels. Uses **user-entered illustrative purchase/holding-cost assumptions** and checks a hypothetical spending limit.
+- **Demo-only experiment log** stored in the existing SQLite file, as a separate table. Uploaded CSVs and actual customer records **must not be stored** in this shared database.
+- 75 unit tests, including input validation, benchmark selection, database guardrails, and scenario-cost calculations.
+- Offline GitHub Actions evaluation now produces a JSON report, monitoring CSV, and **experiment comparison CSV**.
+- No changes to `requirements.txt`, `forecast_engine.py`, `inventory_engine.py`, or the sample CSV.
 
-## Project structure
+## Repository structure
 
 ```text
 stocksense-ai/
-├── streamlit_app.py                 # Streamlit UI: 4 pages
-├── forecast_engine.py               # Rolling-origin Random Forest & baselines (v4 unchanged)
-├── inventory_engine.py              # Inventory policy (v4 unchanged)
-├── db_engine.py                     # SQLite demo snapshots (v4 unchanged)
-├── monitoring_engine.py             # NEW offline monitoring checks
+├── .github/workflows/ci.yml
+├── .streamlit/config.toml
+├── sample_data/sales_history.csv
 ├── scripts/
 │   ├── __init__.py
-│   └── evaluate_demo.py             # NEW CLI evaluation
+│   └── evaluate_demo.py
 ├── tests/
 │   ├── test_forecast_engine.py
 │   ├── test_inventory_engine.py
 │   ├── test_db_engine.py
-│   └── test_monitoring_engine.py     # NEW monitoring tests
-├── .github/workflows/ci.yml         # NEW GitHub Actions
-├── sample_data/sales_history.csv    # Synthetic historical sales
-├── .streamlit/config.toml
+│   ├── test_monitoring_engine.py
+│   ├── test_experiment_engine.py      # NEW
+│   └── test_scenario_engine.py        # NEW
+├── forecast_engine.py
+├── inventory_engine.py
+├── db_engine.py
+├── monitoring_engine.py
+├── experiment_engine.py              # NEW
+├── scenario_engine.py                # NEW
+├── streamlit_app.py                  # UPDATED
+├── MODEL_CARD.md                     # UPDATED
+├── UPGRADE_GUIDE.txt                 # UPDATED
 ├── requirements.txt
 ├── .gitignore
-├── MODEL_CARD.md                     # NEW evaluation documentation
 └── README.md
 ```
 
 ## Run locally
 
-Use Python 3.11 or newer:
+Requires Python 3.11+ and installed packages listed in `requirements.txt`.
 
 ```bash
 python -m pip install -r requirements.txt
 streamlit run streamlit_app.py
 ```
 
-The Streamlit demo runs entirely locally with no Groq or OpenAI key.
-
-## How to test and evaluate
-
-From the repository root:
+## Run all tests and offline reports
 
 ```bash
 python -m unittest discover -s tests -v
 python -m scripts.evaluate_demo --output artifacts/evaluation_report.json
 ```
 
-The evaluation writes both a JSON report and a CSV summary. The `.gitignore` excludes generated artifacts, local SQLite, environment variables and caches.
+This produces:
 
-### Example results — bundled synthetic dataset, evaluated 2026-12-15
+- `artifacts/evaluation_report.json` — monitoring + model comparisons
+- `artifacts/evaluation_report.csv` — monitoring table
+- `artifacts/evaluation_report_experiments.csv` — three methods per product, sorted by MAE
 
-| Product | Random Forest MAE | 7-day average MAE | Weekly-repeat MAE | WAPE RF |
-|---|---:|---:|---:|---:|
-| Botol Minum Outdoor | 3.84 | 4.51 | **3.81** | 15.76% |
-| Jaket Hujan | **2.92** | 3.47 | 3.05 | 19.72% |
-| Tas Daypack 20L | **3.11** | 4.09 | 4.55 | 23.58% |
+GitHub Actions runs the same checks on pushes/PRs to `main`, and uploads these generated files as an artifact named `stocksense-v60-offline-evaluation`.
 
-MAE is measured in **units/day** and lower values are better. Random Forest was **not** the best method on every product: weekly-repeat was slightly better for Botol Minum Outdoor. This is a deliberate part of the project: **always compare a sophisticated ML model with simple baselines**.
+## Example test — sample products (offline demo)
 
-The data end date is **2026-11-30**. The monitoring page may flag staleness after the configured 30-day threshold; this is expected for a static demo dataset and is **not evidence of production model failure**. Offline WAPE and demand change are diagnostic metrics; they do not establish model drift.
+| Product | RF MAE | Avg-7 MAE | Weekly-repeat MAE | Winner by MAE |
+|---|---:|---:|---:|---|
+| Botol Minum Outdoor | 3.84 | 4.51 | **3.81** | Pola minggu lalu |
+| Jaket Hujan | **2.92** | 3.47 | 3.05 | Random Forest |
+| Tas Daypack 20L | **3.11** | 4.09 | 4.55 | Random Forest |
 
-## GitHub Actions — checking the results
+All metrics are from **three chronological 28-day backtest folds** on synthetic daily sales ending **2026-11-30**. They are not real-world forecast accuracy. Minor differences are possible with dependency versions.
 
-1. Open your repository on GitHub and select **Actions**.
-2. Select **StockSense AI CI & Offline Evaluation**.
-3. Open the newest run and check the **test-and-evaluate** job (green check means the workflow succeeded).
-4. From the run summary, download the **stocksense-offline-evaluation** artifact to inspect the JSON and CSV. The workflow can also be triggered manually with **Run workflow**.
+## Experiment Lab quick test
 
-No API key, passwords, or Secrets are required.
+1. Open **🔬 Experiment Lab**.
+2. Select **Botol Minum Outdoor**, click **Jalankan Benchmark**.
+3. Confirm a ranking of three methods, MAE/RMSE/WAPE, fold breakdown, and CSV/JSON download.
+4. If using **Data demo**, click **Simpan eksperimen Data demo ke SQLite**. It adds an entry to the shared demo-only experiment log.
+5. For uploaded CSV, benchmark results remain session-only; no experiment is saved to shared SQLite.
 
-## Deployment
+## Scenario Simulator quick test
 
-Deploy from the same repository on [Streamlit Community Cloud](https://share.streamlit.io/) using `streamlit_app.py` as the main file. Commit any upgrades to the branch used by Streamlit.
+1. Open **💸 Scenario Simulator**.
+2. Select **Botol Minum Outdoor**, lead time = 7 days, review coverage = 7 days, 80 on-hand units, 0 inbound/backorders.
+3. Set assumed purchase cost to Rp100,000/unit and holding-cost proxy to Rp1,000/unit/month; set a hypothetical order budget.
+4. Click **Bandingkan Empat Skenario**. Review 90/95/98/99% rows and download the CSV/JSON.
+5. Changing assumptions changes simulated order quantities and budget flags; **no purchases are made**.
 
-Local SQLite in Streamlit Community Cloud is **not durable**: the filesystem can be recreated on restart/redeployment. The sample-demo database is shared across visitors of one public app instance, so **do not store real inventory records or private data**. Uploaded CSVs are not saved into the shared demo database.
+**Cost caveat:** purchase capital = proposed order quantity × entered unit price. Monthly holding-cost *proxy* = target safety stock × assumed monthly cost per unit. It is **not** realized holding cost, an optimized purchasing strategy, total operating cost, or a calibrated probability of lost sales. Inventory decisions remain subject to human review.
 
-## How monitoring works
+## Dataset, privacy and persistence
 
-The new engine checks:
+- Bundled CSV is synthetic: 365 daily rows per each of three demo products.
+- Uploaded CSV must have `date,product,units_sold`, be consecutive daily observations for each product, and meet minimum history length requirements.
+- CSV uploads are processed in memory. Raw uploaded sales are **not persisted** in the SQLite demo database.
+- SQLite log uses a **shared local file** in `runtime/`, visible to app visitors and **not durable** on Streamlit Community Cloud restarts/redeploys. Do not store business-sensitive records in the public demo.
+- Use an authenticated external database for real production deployments.
 
-- Data age (default warning after 30 days).
-- Whether Random Forest MAE is higher than the best baseline's MAE.
-- Backtest WAPE (default threshold 30%).
-- Change in mean sales of the last 28 days relative to the 28 days before that (default ±35%).
+## Model and engineering limitations
 
-**Thresholds are illustrative and adjustable.** A rise in sales is not necessarily model drift; the data may reflect normal seasonality or marketing campaigns. Read the full [MODEL_CARD.md](MODEL_CARD.md) for methodology, safety limitations, and recommended next steps.
+- Recursive horizon forecasts can accumulate uncertainty and forecast bias.
+- Model comparisons use historical folds, not a separate untouched final test set or post-deployment actuals.
+- Feature importance is not a causal explanation.
+- Safety stock assumes approximations about normality, stable error distributions, and variable supplier lead time.
+- Higher service-level targets generally increase safety buffers and proposed capital, but do **not** guarantee service levels will be reached.
+- Monitoring is offline and does not yet observe live realized outcomes.
 
-## Engineering skills demonstrated
+See [MODEL_CARD.md](MODEL_CARD.md) for details.
 
-- Python modular architecture, data validation, Pandas and scikit-learn
-- Lag/rolling feature engineering with time-aware leakage prevention
-- Recursive multi-step forecasting; multiple chronological backtest folds
-- Baseline comparison; MAE/WAPE; basic monitoring diagnostics
-- Inventory planning with explicit uncertainty assumptions
-- SQLite read/write and data-export workflows
-- Unit tests + GitHub Actions CI + reproducible evaluation artifacts
+## Resume-ready project description (adapt to your own work)
 
-## Roadmap
-
-Potential Version 6: externally hosted authenticated PostgreSQL, dataset version tracking, real product integrations with authorized data, model registry, and scheduled monitoring after ground-truth sales become available.
+> Built StockSense AI, a modular demand-forecasting and inventory-simulation application in Python and Streamlit. Implemented chronological rolling-origin evaluation, baseline benchmarking, synthetic-demo experiment logging with SQLite, cost-scenario comparison, unit testing, and CI artifacts using GitHub Actions. Documented limitations for forecasts, safety stocks and nonpersistent deployment storage.
