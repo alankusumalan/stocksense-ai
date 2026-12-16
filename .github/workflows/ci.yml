@@ -1,4 +1,4 @@
-name: StockSense AI CI & Offline Evaluation
+name: StockSense AI 6.0 CI & Offline Benchmark
 
 on:
   push:
@@ -13,7 +13,11 @@ permissions:
 jobs:
   test-and-evaluate:
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 20
+    env:
+      OPENBLAS_NUM_THREADS: '1'
+      OMP_NUM_THREADS: '1'
+      MKL_NUM_THREADS: '1'
     steps:
       - name: Checkout repository
         uses: actions/checkout@v6
@@ -31,19 +35,19 @@ jobs:
           python -m pip install -r requirements.txt
 
       - name: Check Python syntax
-        run: python -m compileall -q forecast_engine.py inventory_engine.py db_engine.py monitoring_engine.py streamlit_app.py scripts tests
+        run: python -m compileall -q forecast_engine.py inventory_engine.py db_engine.py monitoring_engine.py experiment_engine.py scenario_engine.py streamlit_app.py scripts tests
 
       - name: Unit tests
         run: python -m unittest discover -s tests -v
 
-      - name: Offline demo evaluation
+      - name: Offline monitoring and method comparison
         run: python -m scripts.evaluate_demo --output artifacts/evaluation_report.json
 
-      - name: Upload report artifacts
+      - name: Upload evaluation artifacts
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: stocksense-offline-evaluation
-          path: artifacts/evaluation_report.*
+          name: stocksense-v60-offline-evaluation
+          path: artifacts/evaluation_report*
           if-no-files-found: warn
           retention-days: 14
