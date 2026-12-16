@@ -1,4 +1,5 @@
-# StockSense AI 5.0 — Model Card
+[MODEL_CARD.md](https://github.com/user-attachments/files/36440399/MODEL_CARD.md)
+# StockSense AI 6.0 — Model Card
 
 ## Intended use
 
@@ -61,3 +62,13 @@ The GitHub Actions workflow runs these checks on pushes and pull requests to `ma
 ## Next engineering steps
 
 Persist to authenticated external DB, implement scheduled checks from continuously updated data, calibrate probabilistic uncertainty, evaluate per-SKU performance and seasonal subgroup errors, compare seasonal baselines, add automated model-regression thresholds based on a held-out acceptance suite, and isolate per-user data.
+
+---
+
+## Version 6.0 addendum — experiments and inventory scenarios
+
+**Experiment Lab:** Candidate methods (Random Forest, 7-day mean, last-week repeat) are compared on identical chronological fold rows from the existing `evaluate_and_forecast` procedure. Rankings use aggregate MAE; RMSE, WAPE and signed bias are also displayed. Ties are broken deterministically in method declaration order. A retrospective benchmark winner is *not* guaranteed to outperform on future periods. No hyperparameter search is conducted, and no final, previously unseen holdout set is provided. The Experiment Lab stores only approved synthetic-demo metrics in a separate SQLite table; data uploaded by an app visitor is not written there.
+
+**Scenario Simulator:** The four service-level rows use the same Random Forest forecast and same rolling-origin residuals; only the target cycle service level varies. Purchase capital is order quantity multiplied by an input hypothetical unit price. The inventory holding-cost *proxy* multiplies target safety stock by a hypothetical per-unit monthly storage rate; it is not measured cost or an optimization objective. A budget flag simply checks `purchase_capital <= entered_budget` and does not prove service feasibility. Supplier availability, minimum order quantity, shipping, real shortage penalties, and the timing of existing purchase orders are not modeled.
+
+**Reproducibility:** `python -m scripts.evaluate_demo` includes method comparisons in its JSON output and writes a third CSV for experiment rankings. GitHub Actions checks all unit tests and attaches reports on each supported trigger. This remains an offline educational demonstration, not automatic model retraining or live production monitoring.
