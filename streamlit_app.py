@@ -1,4 +1,4 @@
-"""StockSense AI 5.0 — forecasting, inventory, SQLite and offline monitoring."""
+"""StockSense AI 6.0 — ML evaluation, experiment registry, scenarios, and inventory."""
 
 from __future__ import annotations
 
@@ -16,13 +16,20 @@ from forecast_engine import evaluate_and_forecast, prepare_sales_data
 from inventory_engine import calculate_inventory_plan
 from db_engine import dashboard_rows, init_db, latest_by_product, list_runs, save_run
 from monitoring_engine import assess_product_monitoring, monitoring_table
+from experiment_engine import (
+    compare_backtest_methods, experiment_table,
+    save_demo_experiment, list_demo_experiments,
+)
+from scenario_engine import compare_scenarios, scenario_table
 
-APP_VERSION = "5.0"
+APP_VERSION = "6.0"
 BASE_DIR = Path(__file__).resolve().parent
 SAMPLE_CSV = BASE_DIR / "sample_data" / "sales_history.csv"
 DB_FILE = BASE_DIR / "runtime" / "stocksense_demo.db"
-SESSION_KEY = "stock_v50_result"
-MONITOR_SESSION_KEY = "stock_v50_monitoring"
+SESSION_KEY = "stock_v60_result"
+MONITOR_SESSION_KEY = "stock_v60_monitoring"
+EXPERIMENT_SESSION_KEY = "stock_v60_experiment"
+SCENARIO_SESSION_KEY = "stock_v60_scenario"
 REQUIRED_RESULT_KEYS = {
     "fold_count", "folds", "weekly_mae", "best_method", "importance",
     "model_mae", "baseline_mae", "wape", "validation", "future",
@@ -36,11 +43,11 @@ st.set_page_config(
 )
 
 st.title("📦 StockSense AI")
-st.caption("Demand Forecasting • Inventory Dashboard • SQLite Demo • Monitoring | Versi 5.0")
+st.caption("Demand Forecasting • Inventory • Monitoring • Experiment Lab | Versi 6.0")
 st.write(
     "Prediksi penjualan dengan **Random Forest** dan simulasikan keputusan stok "
     "menggunakan **safety stock**, **reorder point**, dan **supplier lead time**. "
-    "Versi 5.0 menambahkan pemeriksaan kualitas prediksi, kesegaran data, dan CI otomatis."
+    "Versi 6.0 menambahkan perbandingan eksperimen dan simulasi skenario biaya pemesanan."
 )
 st.info(
     "🧪 Ini proyek portofolio. Data demo bersifat **fiktif**, bukan stok atau "
@@ -48,7 +55,10 @@ st.info(
 )
 
 with st.sidebar:
-    page = st.radio("Halaman", ["📈 Analisis Produk", "📊 Inventory Dashboard", "🗄️ Riwayat SQLite", "🧪 Model Monitoring"])
+    page = st.radio("Halaman", [
+        "📈 Analisis Produk", "📊 Inventory Dashboard", "🗄️ Riwayat SQLite",
+        "🧪 Model Monitoring", "🔬 Experiment Lab", "💸 Scenario Simulator",
+    ])
     st.divider()
     st.header("⚙️ Sumber Data")
     source = st.radio("Pilih data", ["Data demo", "Upload CSV saya"])
@@ -116,6 +126,195 @@ def demo_snapshot(product_name: str, settings: dict, analysis: dict, plan: dict,
         },
         "plan": plan,
     }
+
+
+# ==========================================
+# STOCKSENSE 6.0 — REPRODUCIBLE EXPERIMENT LAB
+# ==========================================
+if page == "🔬 Experiment Lab":
+    st.subheader("🔬 Experiment Lab — Bandingkan 3 Metode")
+    st.write(
+        "Random Forest, rata-rata tujuh hari, dan pola minggu lalu dibandingkan "
+        "pada **baris dan tanggal rolling backtest yang sama**. "
+        "Perbandingan ini bukan hasil data penjualan di masa depan."
+    )
+    with st.form("experiment_form"):
+        chosen_product = st.selectbox("Produk untuk benchmark", products)
+        run_experiment = st.form_submit_button("🔬 Jalankan Benchmark", type="primary")
+
+    experiment_selection = {"version": APP_VERSION, "dataset_hash": data_hash, "product": chosen_product}
+    if run_experiment:
+        try:
+            with st.spinner("Menghitung rolling backtest dan membandingkan metode..."):
+                group = data.loc[data["product"] == chosen_product].sort_values("date").copy()
+                analysis = evaluate_and_forecast(group, horizon=14)
+                report = compare_backtest_methods(analysis)
+            st.session_state[EXPERIMENT_SESSION_KEY] = {
+                "selection": experiment_selection, "report": report,
+            }
+            st.success("Benchmark selesai. Gunakan metrik berikut untuk membandingkan model.")
+        except (ValueError, KeyError, TypeError) as exc:
+            st.session_state.pop(EXPERIMENT_SESSION_KEY, None)
+            st.error(f"Benchmark gagal: {exc}")
+
+    stored_experiment = st.session_state.get(EXPERIMENT_SESSION_KEY)
+    if stored_experiment and stored_experiment.get("selection") == experiment_selection:
+        report = stored_experiment["report"]
+        table = experiment_table(report)
+        st.metric("MAE terbaik pada data backtest", f"{report['ranking'][0]['mae']:.2f} unit/hari")
+        st.write(f"**Metode dengan MAE terkecil:** {report['champion']}")
+        st.caption(
+            f"{report['fold_count']} fold • {report['test_rows']} hari uji • "
+            f"{report['test_start']} hingga {report['test_end']}. "
+            "Pemenang backtest belum tentu terbaik untuk periode mendatang."
+        )
+        st.dataframe(table, use_container_width=True, hide_index=True)
+        st.bar_chart(table.set_index("Metode")[["MAE", "RMSE"]])
+        with st.expander("Lihat MAE masing-masing fold"):
+            st.dataframe(pd.DataFrame(report["fold_metrics"]), hide_index=True, use_container_width=True)
+        st.download_button(
+            "⬇️ Download Benchmark CSV", table.to_csv(index=False).encode("utf-8-sig"),
+            file_name="stocksense_experiment_v60.csv", mime="text/csv",
+        )
+        st.download_button(
+            "⬇️ Download Benchmark JSON",
+            json.dumps(report, ensure_ascii=False, indent=2, allow_nan=False),
+            file_name="stocksense_experiment_v60.json", mime="application/json",
+        )
+        if source == "Data demo":
+            if st.button("💾 Simpan eksperimen Data demo ke SQLite"):
+                try:
+                    saved_id = save_demo_experiment(DB_FILE, {
+                        "source": "Data demo", "product": chosen_product,
+                        "dataset_hash": data_hash, "report": report,
+                    })
+                    st.success(f"Eksperimen demo tersimpan sebagai ID {saved_id}.")
+                except (ValueError, OSError, sqlite3.Error) as exc:
+                    st.error(f"Gagal menyimpan eksperimen demo: {exc}")
+        else:
+            st.info("Hasil CSV unggahan hanya ditampilkan pada sesi ini dan dapat diunduh; tidak disimpan ke SQLite bersama.")
+    else:
+        st.info("Klik **Jalankan Benchmark** untuk melihat perbandingan metode pada produk yang dipilih.")
+
+    st.divider()
+    st.write("**Riwayat eksperimen data demo (SQLite lokal)**")
+    st.warning(
+        "Log ini berisi metrik dari **data fiktif saja**, dibagikan antarpengunjung, "
+        "dan dapat hilang saat Streamlit Community Cloud restart. Jangan simpan data bisnis nyata."
+    )
+    try:
+        experiment_runs = list_demo_experiments(DB_FILE, limit=100)
+        if experiment_runs:
+            history_rows = [{
+                "ID": r["id"], "UTC": r["created_at"], "Produk": r["product"],
+                "Champion MAE": r["champion"], "Fold": r["fold_count"],
+                "Data": r["dataset_hash"][:12] + "...",
+                "Versi": r["app_version"],
+            } for r in experiment_runs]
+            history_table = pd.DataFrame(history_rows)
+            st.dataframe(history_table, use_container_width=True, hide_index=True)
+            st.download_button(
+                "⬇️ Backup Log Eksperimen JSON",
+                json.dumps(experiment_runs, ensure_ascii=False, indent=2, allow_nan=False),
+                file_name="stocksense_experiment_history_v60.json", mime="application/json",
+            )
+        else:
+            st.info("Belum ada eksperimen demo yang disimpan.")
+    except (OSError, sqlite3.Error) as exc:
+        st.error(f"Database eksperimen tidak tersedia: {exc}")
+    st.stop()
+
+
+# ==========================================
+# STOCKSENSE 6.0 — INVENTORY SCENARIO SIMULATOR
+# ==========================================
+if page == "💸 Scenario Simulator":
+    st.subheader("💸 Inventory Scenario Simulator")
+    st.write(
+        "Bandingkan dampak target service level **90%, 95%, 98%, 99%** terhadap "
+        "safety stock, reorder point, jumlah order, dan estimasi modal pemesanan."
+    )
+    st.warning(
+        "Harga serta biaya yang dimasukkan hanyalah **asumsi latihan**. "
+        "Simulasi tidak menghitung peluang stockout yang terkalibrasi, laba, atau rekomendasi pembelian aktual."
+    )
+    with st.form("scenario_form"):
+        col1, col2 = st.columns(2)
+        with col1:
+            sc_product = st.selectbox("Produk untuk simulasi", products)
+            sc_lead = st.slider("Lead time supplier (hari)", 1, 30, 7)
+            sc_review = st.slider("Tambahan cakupan (hari)", 1, 14, 7)
+            sc_std = st.number_input("Asumsi deviasi lead time (hari)", 0.0, 14.0, 1.0, step=0.5)
+            sc_stock = st.number_input("Stok tersedia (unit)", min_value=0, max_value=1_000_000, value=80, step=1)
+        with col2:
+            sc_on_order = st.number_input("Stok dalam pemesanan (unit)", min_value=0, max_value=1_000_000, value=0, step=1)
+            sc_backorders = st.number_input("Backorder (unit)", min_value=0, max_value=1_000_000, value=0, step=1)
+            sc_price = st.number_input("Asumsi harga beli per unit (Rp)", min_value=0, max_value=1_000_000_000, value=100_000, step=10_000)
+            sc_holding = st.number_input("Asumsi biaya simpan per unit per bulan (Rp)", min_value=0, max_value=1_000_000, value=1_000, step=500)
+            sc_budget = st.number_input("Budget pemesanan (Rp)", min_value=0, max_value=1_000_000_000_000, value=40_000_000, step=1_000_000)
+        run_scenarios = st.form_submit_button("💸 Bandingkan Empat Skenario", type="primary")
+
+    scenario_selection = {
+        "version": APP_VERSION, "dataset_hash": data_hash, "product": sc_product,
+        "lead": sc_lead, "review": sc_review, "std": sc_std,
+        "stock": sc_stock, "on_order": sc_on_order, "backorders": sc_backorders,
+        "price": sc_price, "holding": sc_holding, "budget": sc_budget,
+    }
+    if run_scenarios:
+        try:
+            with st.spinner("Mengevaluasi model dan menghitung seluruh skenario..."):
+                group = data.loc[data["product"] == sc_product].sort_values("date").copy()
+                analysis = evaluate_and_forecast(group, horizon=int(sc_lead + sc_review))
+                records = compare_scenarios(
+                    analysis["future"], analysis["validation"],
+                    on_hand=int(sc_stock), on_order=int(sc_on_order), backorders=int(sc_backorders),
+                    lead_time_days=int(sc_lead), review_days=int(sc_review),
+                    lead_time_std_days=float(sc_std), unit_purchase_cost=float(sc_price),
+                    unit_holding_cost_month=float(sc_holding), purchasing_budget=float(sc_budget),
+                )
+            st.session_state[SCENARIO_SESSION_KEY] = {
+                "selection": scenario_selection, "records": records,
+                "history_end": str(group["date"].iloc[-1].date()),
+            }
+            st.success("Selesai menghitung empat skenario inventaris.")
+        except (ValueError, KeyError, TypeError) as exc:
+            st.session_state.pop(SCENARIO_SESSION_KEY, None)
+            st.error(f"Simulasi gagal: {exc}")
+
+    saved_scenarios = st.session_state.get(SCENARIO_SESSION_KEY)
+    if not saved_scenarios or saved_scenarios.get("selection") != scenario_selection:
+        st.info("Klik **Bandingkan Empat Skenario** untuk menghitung hasil sesuai parameter di atas.")
+        st.stop()
+
+    records = saved_scenarios["records"]
+    scenario_df = scenario_table(records)
+    within_budget = sum(row["Dalam budget"] for row in records)
+    c1, c2, c3 = st.columns(3)
+    c1.metric("Skenario", len(records))
+    c2.metric("Skenario masuk budget", f"{within_budget}/{len(records)}")
+    c3.metric("Akhir data historis", saved_scenarios["history_end"])
+    st.dataframe(scenario_df, use_container_width=True, hide_index=True)
+    st.write("**Perbandingan safety stock dan jumlah pemesanan (unit)**")
+    st.bar_chart(scenario_df.set_index("Service level (%)")[["Safety stock (unit)", "Usulan order (unit)"]])
+    st.write("**Modal pemesanan menurut target service level (Rp)**")
+    st.bar_chart(scenario_df.set_index("Service level (%)")[["Modal pemesanan (Rp)"]])
+    st.info(
+        "Proksi biaya simpan = **target safety stock × asumsi biaya simpan per unit/bulan**, "
+        "bukan total biaya inventaris yang benar-benar terjadi. Semakin tinggi service level "
+        "biasanya memerlukan stok lebih besar, tetapi target tersebut tidak dijamin tercapai."
+    )
+    st.download_button(
+        "⬇️ Download Skenario CSV", scenario_df.to_csv(index=False).encode("utf-8-sig"),
+        file_name="stocksense_scenarios_v60.csv", mime="text/csv",
+    )
+    st.download_button(
+        "⬇️ Download Skenario JSON",
+        json.dumps({"product": sc_product, "assumptions": scenario_selection, "scenarios": records},
+                   indent=2, ensure_ascii=False, allow_nan=False),
+        file_name="stocksense_scenarios_v60.json", mime="application/json",
+    )
+    st.caption("Tidak ada order yang dikirim atau biaya yang dibayarkan. Seluruh hasil simulasi untuk latihan.")
+    st.stop()
 
 
 if page == "📊 Inventory Dashboard":
@@ -188,13 +387,13 @@ if page == "📊 Inventory Dashboard":
     st.download_button(
         "⬇️ Download Dashboard CSV",
         data=summary.to_csv(index=False).encode("utf-8-sig"),
-        file_name="stocksense_dashboard_v40.csv", mime="text/csv",
+        file_name="stocksense_dashboard_v60.csv", mime="text/csv",
     )
     st.caption("Jumlah order adalah simulasi dari analisis terakhir; tidak ada pembelian otomatis.")
     st.stop()
 
 if page == "🧪 Model Monitoring":
-    st.subheader("🧪 Model Monitoring & Evaluation — Versi 5.0")
+    st.subheader("🧪 Model Monitoring & Evaluation — Versi 6.0")
     st.write(
         "Ini **evaluasi offline** dari dataset dan rolling backtest, bukan monitoring "
         "prediksi real-time. Perubahan rata-rata penjualan 28 hari adalah indikator "
@@ -206,7 +405,7 @@ if page == "🧪 Model Monitoring":
         "Tidak ada data pribadi yang disimpan di dashboard ini."
     )
     if source != "Data demo":
-        st.info("Monitoring batch Versi 5.0 hanya untuk Data demo. Pilih 'Data demo' di sidebar.")
+        st.info("Monitoring batch hanya untuk Data demo. Pilih 'Data demo' di sidebar.")
         st.stop()
 
     with st.form("monitoring_controls"):
@@ -235,7 +434,7 @@ if page == "🧪 Model Monitoring":
                     group = data.loc[data["product"] == name].sort_values("date").copy()
                     analysis = evaluate_and_forecast(group, horizon=14)
                     if REQUIRED_RESULT_KEYS.difference(analysis):
-                        raise ValueError("Format forecast_engine.py belum cocok dengan aplikasi 5.0.")
+                        raise ValueError("Format forecast_engine.py belum cocok dengan aplikasi 6.0.")
                     report_rows.append(assess_product_monitoring(
                         group, analysis,
                         stale_after_days=int(stale_days),
@@ -285,12 +484,12 @@ if page == "🧪 Model Monitoring":
     st.download_button(
         "⬇️ Download Monitoring CSV",
         data=table.to_csv(index=False).encode("utf-8-sig"),
-        file_name="stocksense_monitoring_v50.csv", mime="text/csv",
+        file_name="stocksense_monitoring_v60.csv", mime="text/csv",
     )
     st.download_button(
         "⬇️ Download Monitoring JSON",
         data=json.dumps(records, indent=2, ensure_ascii=False, allow_nan=False),
-        file_name="stocksense_monitoring_v50.json", mime="application/json",
+        file_name="stocksense_monitoring_v60.json", mime="application/json",
     )
     st.caption(
         "Monitoring ini tidak terhubung ke transaksi nyata atau scheduler. "
@@ -317,12 +516,12 @@ if page == "🗄️ Riwayat SQLite":
     st.download_button(
         "⬇️ Download Riwayat CSV",
         data=history.to_csv(index=False).encode("utf-8-sig"),
-        file_name="stocksense_history_v40.csv", mime="text/csv",
+        file_name="stocksense_history_v60.csv", mime="text/csv",
     )
     st.download_button(
         "⬇️ Backup Riwayat JSON",
         data=json.dumps(records, indent=2, ensure_ascii=False, allow_nan=False),
-        file_name="stocksense_history_v40.json", mime="application/json",
+        file_name="stocksense_history_v60.json", mime="application/json",
     )
     st.caption("Maksimum 500 rekaman terakhir ditampilkan. Data CSV unggahan tidak disimpan ke SQLite.")
     st.stop()
@@ -425,7 +624,7 @@ st.dataframe(forecast.assign(predicted_units=forecast["predicted_units"].round(1
 st.download_button(
     "⬇️ Download Forecast CSV",
     data=forecast.assign(date=forecast["date"].dt.strftime("%Y-%m-%d")).to_csv(index=False),
-    file_name="stocksense_forecast_v50.csv", mime="text/csv",
+    file_name="stocksense_forecast_v60.csv", mime="text/csv",
 )
 
 st.subheader("4. Rolling Backtest — beberapa periode waktu")
@@ -529,7 +728,7 @@ report = {
 st.download_button(
     "⬇️ Download Inventory Report JSON",
     data=json.dumps(report, ensure_ascii=False, indent=2),
-    file_name="stocksense_inventory_report_v50.json", mime="application/json",
+    file_name="stocksense_inventory_report_v60.json", mime="application/json",
 )
 
 with st.expander("🔬 Asumsi, batasan, dan keamanan keputusan"):
@@ -555,7 +754,7 @@ with st.expander("🔬 Asumsi, batasan, dan keamanan keputusan"):
     )
 
 st.divider()
-st.caption("StockSense AI v5.0 • Machine Learning Portfolio • Demo, not a live inventory system")
+st.caption("StockSense AI v6.0 • Machine Learning Portfolio • Demo, not a live inventory system")
 
 
 # ============================================
